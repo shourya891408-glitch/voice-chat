@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoiceParty - Chat, Gifts & Games</title>
+  <script src="https://unpkg.com"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #12101c; color: #fff; display: flex; flex-direction: column; min-height: 100vh; padding: 14px; }
+    .header { display: flex; justify-content: space-between; align-items: center; background: #1e1b2e; padding: 12px 16px; border-radius: 16px; margin-bottom: 12px; }
+    .coins { background: #2c2644; color: #ffd700; padding: 6px 12px; border-radius: 20px; font-weight: bold; }
+    .card { background: #1e1b2e; border-radius: 16px; padding: 14px; margin-bottom: 12px; }
+    input, button { width: 100%; padding: 12px; border-radius: 12px; border: none; font-size: 15px; margin-top: 8px; }
+    input { background: #2a263d; color: #fff; outline: none; }
+    button { background: #7c4dff; color: #fff; font-weight: bold; cursor: pointer; }
+    button:active { opacity: 0.85; }
+    .btn-row { display: flex; gap: 8px; }
+    .btn-green { background: #00c853; }
+    
+    .btn-red { background: #ff5252; }
+    .id-box { background: #2a263d; padding: 10px; border-radius: 10px; font-size: 13px; word-break: break-all; margin-top: 8px; color: #b39ddb; }
+    .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 240px; margin: 10px auto; }
+    .cell { aspect-ratio: 1; background: #2a263d; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 32px; font-weight: bold; cursor: pointer; }
+    .gifts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+    .gift-btn { background: #2a263d; padding: 10px 6px; border-radius: 12px; text-align: center; font-size: 13px; }
+    .gift-btn span { display: block; font-size: 24px; margin-bottom: 4px; }
+    #giftOverlay { position: fixed; top: 35%; left: 50%; transform: translate(-50%, -50%) scale(0); font-size: 64px; text-align: center; pointer-events: none; transition: transform 0.35s ease; z-index: 99; text-shadow: 0 4px 20px rgba(0,0,0,0.8); }
+    #giftOverlay.show { transform: translate(-50%, -50%) scale(1.1); }
+    #giftText { font-size: 18px; background: rgba(124,77,255,0.9); padding: 6px 14px; border-radius: 20px; margin-top: 6px; }
+    .status { font-size: 13px; color: #a09cb5; text-align: center; margin-top: 6px; }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <div><strong>🎙️ VoiceParty</strong></div>
+    <div class="coins">🪙 <span id="coinCount">1000</span></div>
+  </div>
+
+  <!-- Room Connection -->
+  <div class="card">
+    <div style="font-size: 14px; color: #ccc;">Your Room ID (Share with friend):</div>
+    <div class="id-box" id="myId">Loading ID...</div>
+    <div class="btn-row">
+      <button onclick="copyId()" style="background:#373252;">Copy My ID</button>
+      <button id="muteBtn" class="btn-green" onclick="toggleMute()">Mic: ON</button>
+    </div>
+    <input type="text" id="friendId" placeholder="Paste Friend's ID here to join..." />
+    <button onclick="connectToFriend()">Join & Talk Live</button>
+    <div class="status" id="statusText">Not connected yet</div>
+  </div>
+
+  <!-- Mini Game -->
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <strong>🎮 Live Tic-Tac-Toe</strong>
+      <button onclick="resetGame(true)" style="width:auto; padding:6px 12px; margin:0; font-size:12px;">Reset</button>
+    </div>
+    <div class="board" id="board"></div>
+    <div class="status" id="gameStatus">Tap any box to play!</div>
+  </div>
+
+  <!-- Virtual Gifting -->
+  <div class="card">
+    <strong>🎁 Send Virtual Gift</strong>
+    <div class="gifts">
+      <button class="gift-btn" onclick="sendGift('🌹', 'Rose', 50)"><span>🌹</span>Rose<br>🪙 50</button>
+      <button class="gift-btn" onclick="sendGift('🏎️', 'Sports Car', 200)"><span>🏎️</span>Car<br>🪙 200</button>
+      <button class="gift-btn" onclick="sendGift('👑', 'Royal Crown', 500)"><span>👑</span>Crown<br>🪙 500</button>
+    </div>
+  </div>
+
+  <div id="giftOverlay"><div id="giftEmoji">🌹</div><div id="giftText">Gift Sent!</div></div>
+  <audio id="remoteAudio" autoplay></audio>
+
+  <script>
+    let coins = parseInt(localStorage.getItem('vp_coins') || '1000');
+    document.getElementById('coinCount').innerText = coins;
+
+    let localStream = null;
+    let dataConn = null;
+    let boardState = Array(9).fill('');
+    let mySymbol = 'X';
+
+    // 1. Setup Microphone
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+      localStream = stream;
+    }).catch(() => {
+      document.getElementById('statusText').innerText = "Allow microphone permission to talk!";
+    });
+
+    // 2. Setup PeerJS Voice & Data
+    const peer = new Peer();
+    peer.on('open', id => {
+      document.getElementById('myId').innerText = id;
+    });
+
+    // Answer incoming voice calls
+    peer.on('call', call => {
+      call.answer(localStream);
+      call.on('stream', remoteStream => {
+        document.getElementById('remoteAudio').srcObject = remoteStream;
+        document.getElementById('statusText').innerText = "🔊 Connected! Talking live";
+      });
+    });
+
+    // Accept incoming game/gift data
+    peer.on('connection', conn => {
+      dataConn = conn;
+      mySymbol = 'O';
+      setupDataHandlers();
+    });
+
+    function connectToFriend() {
+      const fId = document.getElementById('friendId').value.trim();
+      if (!fId) return alert("Paste your friend's ID first!");
+      document.getElementById('statusText').innerText = "Connecting...";
+
+      // Call friend's audio
+      const call = peer.call(fId, localStream);
+      call.on('stream', remoteStream => {
+        document.getElementById('remoteAudio').srcObject = remoteStream;
+        document.getElementById('statusText').innerText = "🔊 Connected! Talking live";
+      });
+
+      // Connect data for gifts & games
+      dataConn = peer.connect(fId);
+      mySymbol = 'X';
+      setupDataHandlers();
+    }
+
+    function setupDataHandlers() {
+      dataConn.on('data', data => {
+        if (data.type === 'gift') showGiftAnimation(data.emoji, `Friend sent a ${data.name}!`);
+        if (data.type === 'move') {
+          boardState[data.index] = data.symbol;
+          renderBoard();
+        }
+        if (data.type === 'reset') resetGame(false);
+      });
+    }
+
+    function copyId() {
+      navigator.clipboard.writeText(document.getElementById('myId').innerText);
+      alert("Room ID copied! Send it to your friend.");
+    }
+
+    function toggleMute() {
+      if (!localStream) return;
+      const track = localStream.getAudioTracks()[0];
+      track.enabled = !track.enabled;
+      const btn = document.getElementById('muteBtn');
+      btn.innerText = track.enabled ? "Mic: ON" : "Mic: MUTED";
+      btn.className = track.enabled ? "btn-green" : "btn-red";
+    }
+
+    // 3. Virtual Gifting
+    function sendGift(emoji, name, cost) {
+      if (coins < cost) return alert("Not enough coins!");
+      coins -= cost;
+      localStorage.setItem('vp_coins', coins);
+      document.getElementById('coinCount').innerText = coins;
+      showGiftAnimation(emoji, `You sent a ${name}!`);
+      if (dataConn && dataConn.open) {
+        dataConn.send({ type: 'gift', emoji, name });
+      }
+    }
+
+    function showGiftAnimation(emoji, text) {
+      const overlay = document.getElementById('giftOverlay');
+      document.getElementById('giftEmoji').innerText = emoji;
+      document.getElementById('giftText').innerText = text;
+      overlay.classList.add('show');
+      setTimeout(() => overlay.classList.remove('show'), 2500);
+    }
+
+    // 4. Tic-Tac-Toe Logic
+    function renderBoard() {
+      const boardEl = document.getElementById('board');
+      boardEl.innerHTML = '';
+      boardState.forEach((val, idx) => {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.innerText = val;
+        cell.onclick = () => makeMove(idx);
+        boardEl.appendChild(cell);
+      });
+    }
+
+    function makeMove(idx) {
+      if (boardState[idx] !== '') return;
+      boardState[idx] = mySymbol;
+      renderBoard();
+      if (dataConn && dataConn.open) {
+        dataConn.send({ type: 'move', index: idx, symbol: mySymbol });
+      }
+    }
+
+    function resetGame(sendToPeer) {
+      boardState = Array(9).fill('');
+      renderBoard();
+      if (sendToPeer && dataConn && dataConn.open) {
+        dataConn.send({ type: 'reset' });
+      }
+    }
+
+    renderBoard();
+  </script>
+</body>
+</html>
